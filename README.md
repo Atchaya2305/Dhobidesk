@@ -1,7 +1,7 @@
 # DhobiDesk 🧺
 > **IoT-Enabled Smart Laundry Machine Monitoring & Dynamic Booking System**
 
-DhobiDesk is a full-stack, edge-to-cloud smart laundry management platform designed for student hostels and multi-user residential campuses. It uses sensor fusion (vibration and current sensing), lightweight rule-based state classification, cloud MQTT messaging, real-time Firestore database synchronization, and a modern responsive web application to deliver live machine availability, power-cut fault recovery, dynamic queue scheduling, and instant push notifications.
+DhobiDesk is a full-stack, edge-to-cloud smart laundry management platform designed for student hostels and multi-user residential campuses. It combines non-invasive edge sensor modeling (**ESP32 Super Mini + MPU6050 + SCT-013**), statistical self-calibration and rule-based state classification, **EMQX Cloud Serverless** MQTT messaging, real-time **Cloud Firestore** synchronization, and a pictorial **Warm Cream & Champagne Gold** web application for live machine visibility, Warden-verified student onboarding, power-cut fault recovery, and dynamic queue scheduling.
 
 ---
 
@@ -11,26 +11,26 @@ The following diagram illustrates the end-to-end data flow and system components
 
 ```mermaid
 flowchart TD
-    subgraph Edge["Edge Layer (Simulation / Hardware)"]
-        Sensors["Vibration (ADXL345) & Current (ACS712) Sensors"]
-        Classifier["Rule-Based Stream Classifier\n(Rolling Variance + Debounce Filter)"]
+    subgraph Edge["Edge Layer (Hardware Target & Python Simulation)"]
+        Hardware["ESP32 Super Mini MCU\nMPU6050 (I2C Vibration) + SCT-013 (AC Current Clamp)"]
+        Classifier["Self-Calibration & Rule-Based Classifier\n(Rolling Variance + Debounce Filter)"]
         Simulator["Multi-Machine Simulator CLI\n(simulator_cli.py)"]
         Persistence["Power Loss State Snapshot\n(last_known_state.json)"]
-        
-        Sensors --> Classifier
-        Classifier --> Simulator
+
+        Hardware --> Classifier
+        Simulator --> Classifier
         Simulator <--> Persistence
     end
 
     subgraph Broker["Cloud Telemetry Layer"]
-        HiveMQ["HiveMQ Cloud MQTT Broker\n(TLS 8883 / QoS 1)"]
+        EMQX["EMQX Cloud Serverless MQTT Broker\n(TLS/SSL Port 8883 / QoS 1)"]
     end
 
     subgraph Backend["Server-Authoritative Backend"]
         Bridge["Node.js Express Bridge (:3001)\n(firebase-admin)"]
         Watchdog["Stale-Data Watchdog (90s) &\nGrace Reminder Engine"]
-        BookingEngine["Atomic Booking Engine\n(Quota: 2/day, FIFO Queue, Power-Cut Shift)"]
-        
+        BookingEngine["Atomic Booking & Admin Engine\n(Quota: 2/day, FIFO Queue, Power-Cut Shift)"]
+
         Bridge --> Watchdog
         Bridge --> BookingEngine
     end
@@ -41,14 +41,15 @@ flowchart TD
     end
 
     subgraph Frontend["Client Layer (Web Application)"]
-        Webapp["React + Vite Single Page App (:5173)\n(Dashboard, Reservations, Live Countdown mm:ss)"]
+        Webapp["React + Vite Single Page App (:5173)\n(Login-First Portal, Student & Warden Views, Pictorial Fleet)"]
         ServiceWorker["Firebase Messaging Service Worker\n(firebase-messaging-sw.js)"]
-        
+
         Webapp <--> ServiceWorker
     end
 
-    Simulator -- "dhobidesk/machines/+/state" --> HiveMQ
-    HiveMQ --> Bridge
+    Simulator -- "dhobidesk/machines/+/state" --> EMQX
+    Hardware -. "dhobidesk/machines/+/state (Upcoming)" .-> EMQX
+    EMQX --> Bridge
     BookingEngine <--> Firestore
     Watchdog --> FCM
     BookingEngine --> FCM
@@ -59,27 +60,56 @@ flowchart TD
 
 ---
 
+## 🔧 Hardware Stack (Edge Node Architecture)
+
+DhobiDesk is engineered as a **non-invasive retrofit** that clips externally onto any existing hostel washing machine (Front-Load, Top-Load, or Twin-Tub) without splicing internal machine wiring or voiding manufacturer warranties:
+
+| Component | Model | Role in System |
+| :--- | :--- | :--- |
+| **Microcontroller** | **ESP32 Super Mini** | Ultra-compact Wi-Fi + TLS microcontroller running edge classification, debounce filtering, and MQTT publishing |
+| **Vibration Sensor** | **MPU6050** (6-Axis IMU via I2C) | Measures 3-axis drum acceleration and computes rolling variance to distinguish `idle`, `washing`, and `spinning` phases |
+| **Current Sensor** | **SCT-013** (Non-Invasive AC Current Clamp) | Clamps around a single live power conductor to cross-verify motor current draw and eliminate vibration cross-talk from adjacent machines |
+
+> **Current Project Status:** The edge signal generation, self-calibration, rule-based classifier, power-loss recovery simulation, EMQX Cloud MQTT pipeline, Node.js Express bridge, and React web platform are **implemented and tested**. Physical ESP32 Super Mini firmware bring-up in `/firmware` is the next hardware integration milestone.
+
+---
+
 ## 🚀 Key Features
 
-1. **Rule-Based Sensor Telemetry & Classification**:
-   - Converts raw current and 3-axis accelerometer readings into machine states: `idle`, `washing`, `spinning`, `done`, and `offline`.
-   - Incorporates a 5-sample debounce filter to eliminate false state transitions caused by momentary vibration spikes.
-2. **Server-Authoritative Booking Engine (`/bridge`)**:
-   - Built with Node.js and Express to replace Firebase Cloud Functions (completely avoiding Blaze plan requirements).
-   - Enforces a daily booking quota of 2 cycles per student via atomic Firestore transactions.
-   - Automatically promotes queued reservations when active cycles finish or are cancelled.
-   - Detects stale/hung machines after 90 seconds of inactivity and transitions them to `offline`.
-3. **Power-Cut Resilience & Dynamic Slot Shifting**:
-   - If a machine loses power during an active wash cycle, the cycle is automatically flagged as `paused`, preserving the remaining milliseconds.
-   - The web app prominently displays a `⏸ PAUSED (Power Cut)` banner.
-   - When electricity is restored, completion time is dynamically shifted forward by the exact remaining runtime, and all downstream queued start times are automatically recalculated.
-4. **Real Web Push Notifications (FCM & Service Worker)**:
-   - Delivers instant notifications when a machine finishes, when a student is promoted to active, or when a power cut pauses/resumes a wash cycle.
-   - Native background notifications handled by `/public/firebase-messaging-sw.js` alongside in-app dismissible toasts.
-5. **Modern, Responsive Frontend (`/webapp`)**:
-   - Adaptive dark and light theme styling.
-   - Per-machine wait time estimations (e.g. `Available now` or `Queue: 2 • ~35m wait`).
-   - Dedicated "My Reservations" workspace with live `mm:ss` countdown tickers and direct actions: **"Cancel Reservation"** and **"✓ I've Collected"**.
+1. **Self-Calibrating Sensor Fusion & Debounce Classification (`/simulation`)**:
+   - Generates synthetic 3-axis vibration (`accel_x`, `accel_y`, `accel_z`) and current profiles across `front_load`, `top_load`, and `twin_tub` washers (`waveform_generator.py`).
+   - Auto-derives per-machine variance and current thresholds (`calibration.py`) and classifies `idle`, `washing`, `spinning`, and `done` states with consecutive-sample debouncing (`classifier.py`).
+   - Includes a multi-machine MQTT simulator (`simulator_cli.py`) supporting fault injection (`power_cut`, `stale_data`) and power-loss state recovery (`fault_tolerance.py`).
+2. **EMQX Cloud Serverless Telemetry & Node.js Bridge (`/bridge`)**:
+   - Connects securely to **EMQX Cloud Serverless** over MQTT TLS (`mqtts://...:8883`) to ingest machine state updates into Cloud Firestore.
+   - Replaces paid Firebase Cloud Functions with a self-hosted Node.js + Express backend (`bridge/index.js`) using `firebase-admin`.
+   - Enforces a **2 bookings/day** student quota via atomic Firestore transactions, manages FIFO queues, and auto-promotes queued users when cycles finish or cancel.
+   - Detects unresponsive nodes after **90 seconds** of inactivity (`offline`) and preserves/shifts active cycle timelines across power outages (`remainingMsAtPause`).
+   - Exposes authenticated REST endpoints for students (`/createBooking`, `/cancelBooking`, `/markCollected`) and administrators (`/admin/overview`, `/admin/setMachineStatus`, `/admin/addMachine`, `/admin/forceCancelBooking`).
+3. **Warden-Gated Access & Pictorial Luxury Web App (`/webapp`)**:
+   - **Always Opens to Login Portal:** Fresh visits land directly on a split-screen authentication showcase (`AuthPage.jsx`) with hostel laundry lounge imagery and one-click Student/Warden demo access.
+   - **Warden Account Verification (`ApprovalsView.jsx`):** New student registrations trigger an Admin notification and stay pending until verified and approved by the Hostel Warden.
+   - **Role-Based Dashboards:**
+     - **Students:** Live pictorial washer fleet (`MachineCard.jsx`), active cycle hero countdown banner, double-booking-protected slot selector (`BookingModal.jsx`), active reservations (`BookingsView.jsx`), alerts (`NotificationsView.jsx`), and personal quota/eco metrics (`ProfileView.jsx`).
+     - **Warden / Admin:** Fleet telemetry console, force-cancellation of student tokens, machine state overrides (`AdminModal.jsx`), student roster approvals, and hardware fault/anomaly diagnostic tickets (`FaultsView.jsx`).
+   - **Theme & Typography:** Styled in a **Warm Cream (`#FAF7F2`) & Champagne Gold (`#B88A2E`)** palette using **Outfit**, **Plus Jakarta Sans**, and **JetBrains Mono** for unambiguous readability of unit numbers and countdown timers.
+4. **Web Push Notifications (FCM & Service Worker)**:
+   - Sends real-time notifications for cycle completion, queue turn promotion, grace-period reminders, and power-cut pause/resume events via `/public/firebase-messaging-sw.js`.
+
+---
+
+## 📁 Repository Structure
+
+```text
+Dhobidesk/
+├── bridge/          # Node.js Express API, EMQX MQTT listener, watchdog, booking engine & unit tests
+├── data/            # Generated synthetic wash-cycle & classified CSV datasets
+├── docs/            # Viva demo script (DEMO_SCRIPT.md) & technical report notes (REPORT_NOTES.md)
+├── firmware/        # Reserved for ESP32 Super Mini (MPU6050 + SCT-013) C++ firmware
+├── functions/       # Reference Firebase Cloud Functions implementation
+├── simulation/      # Python waveform generator, calibration, classifier, fault tolerance & MQTT CLI
+└── webapp/          # React 19 + Vite frontend application & luxury pictorial assets
+```
 
 ---
 
@@ -87,13 +117,15 @@ flowchart TD
 
 DhobiDesk utilizes environment variables across each tier. Template `.env.example` files are provided in each directory.
 
+> **Note on MQTT Env Variable Names:** Although the broker has been migrated to **EMQX Cloud Serverless** (`*.emqxsl.com:8883`), the environment variable keys `HIVEMQ_URL`, `HIVEMQ_BROKER`, `HIVEMQ_USERNAME`, and `HIVEMQ_PASSWORD` are retained in `bridge/index.js` and `simulation/simulator_cli.py` for backward compatibility. Paste your EMQX Cloud connection details into those fields.
+
 ### 1. Simulation (`simulation/.env`)
 | Variable | Description | Example |
 | :--- | :--- | :--- |
-| `HIVEMQ_BROKER` | HiveMQ Cloud broker hostname | `4f4ca661...s1.eu.hivemq.cloud` |
-| `HIVEMQ_PORT` | TLS broker port | `8883` |
-| `HIVEMQ_USERNAME` | MQTT client username | `dhobidesk-device` |
-| `HIVEMQ_PASSWORD` | MQTT client password | `your-hivemq-password` |
+| `HIVEMQ_BROKER` | EMQX Cloud Serverless broker hostname | `your-deployment-id.ala.asia-southeast1.emqxsl.com` |
+| `HIVEMQ_PORT` | TLS/SSL MQTT broker port | `8883` |
+| `HIVEMQ_USERNAME` | EMQX Access Control client username | `dhobidesk` |
+| `HIVEMQ_PASSWORD` | EMQX Access Control client password | `your-emqx-password` |
 | `MACHINE_ID` | Default machine identifier | `machine_01` |
 
 ### 2. Bridge Backend (`bridge/.env`)
@@ -101,9 +133,9 @@ DhobiDesk utilizes environment variables across each tier. Template `.env.exampl
 | :--- | :--- | :--- |
 | `PORT` | Local Express server port | `3001` |
 | `CORS_ORIGIN` | Allowed client origin | `http://localhost:5173` |
-| `HIVEMQ_URL` | HiveMQ Cloud MQTT TLS URL | `mqtts://4f4ca661...s1.eu.hivemq.cloud:8883` |
-| `HIVEMQ_USERNAME` | MQTT client username | `dhobidesk-device` |
-| `HIVEMQ_PASSWORD` | MQTT client password | `your-hivemq-password` |
+| `HIVEMQ_URL` | EMQX Cloud Serverless TLS MQTT URI | `mqtts://your-deployment-id.ala.asia-southeast1.emqxsl.com:8883` |
+| `HIVEMQ_USERNAME` | EMQX Access Control client username | `dhobidesk` |
+| `HIVEMQ_PASSWORD` | EMQX Access Control client password | `your-emqx-password` |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | Path to service account JSON (optional) | `./serviceAccountKey.json` |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | Inline service account JSON string (optional) | `{"type": "service_account", ...}` |
 
@@ -126,7 +158,8 @@ DhobiDesk utilizes environment variables across each tier. Template `.env.exampl
 ### Prerequisites
 - **Node.js**: v18.x or v20+ installed
 - **Python**: 3.10+ installed
-- **Firebase Project**: Firestore database created in test/production mode with Firebase Authentication (Email/Password) enabled.
+- **EMQX Cloud Account**: Serverless deployment running with client credentials configured under **Access Control -> Authentication**
+- **Firebase Project**: Firestore database enabled with Firebase Authentication (Email/Password)
 
 ---
 
@@ -135,9 +168,9 @@ In a new terminal window:
 ```powershell
 cd bridge
 npm install
-node index.js
+npm start
 ```
-The bridge will initialize and listen on `http://localhost:3001`.
+The bridge will connect to EMQX Cloud over TLS (`8883`) and listen on `http://localhost:3001`.
 
 ---
 
@@ -159,7 +192,7 @@ cd simulation
 # Create and activate virtual environment (if not already existing)
 python -m venv venv
 venv\Scripts\activate
-pip install -r requirements.txt # or pip install paho-mqtt pandas numpy pytest
+pip install paho-mqtt pandas numpy pytest
 
 # Run multi-machine simulator with 5x speedup
 python simulator_cli.py -n 2 --speedup 5.0
@@ -186,5 +219,5 @@ npm test
 
 ## 📖 Further Documentation
 
-- **[docs/DEMO_SCRIPT.md](file:///c:/Users/ATCHAYA%20S/Documents/Dhobidesk/docs/DEMO_SCRIPT.md)**: Comprehensive, step-by-step viva presentation script with live fault injection walkthroughs.
-- **[docs/REPORT_NOTES.md](file:///c:/Users/ATCHAYA%20S/Documents/Dhobidesk/docs/REPORT_NOTES.md)**: Academic dissertation notes covering problem formulation, sensor modeling, mathematical timing recovery proofs, and security architecture.
+- **[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)**: Comprehensive, step-by-step viva presentation script with live fault injection walkthroughs.
+- **[docs/REPORT_NOTES.md](docs/REPORT_NOTES.md)**: Academic dissertation notes covering problem formulation, sensor modeling, mathematical timing recovery proofs, and security architecture.
